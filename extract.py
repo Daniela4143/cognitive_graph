@@ -101,15 +101,22 @@ import os
 from dotenv import load_dotenv
 from google import genai
 import json
+import httpx
 from database import save_entry, save_node, save_edge, save_gap
 import time
 from google.genai import types
 from tenacity import retry, wait_exponential, stop_after_attempt
 
+# 逾時秒數設定: 測試萃取功能時為34秒, 留2至3倍時間緩衝
+EXTRACTION_TIMEOUT_SECONDS = 90
+
 load_dotenv()
 api_key = os.getenv("GEMINI_API_KEY")
 
 client = genai.Client(api_key=api_key)
+
+class GeminiExtractionTimeoutError(TimeoutError):
+    pass
 
 def log_usage(interaction, label=""):
     """Print token usage info from a Gemini API response, for cost tracking"""
@@ -126,7 +133,8 @@ def extract_cognitive_graph(conversation_text):
       start_time = time.time()
       interaction = client.interactions.create(
           model="gemini-3.5-flash",
-          input=EXTRACTION_PROMPT + "請萃取以下對話的認知節點和神經連結：\n\n" + conversation_text
+          input=EXTRACTION_PROMPT + "請萃取以下對話的認知節點和神經連結：\n\n" + conversation_text,
+          timeout=EXTRACTION_TIMEOUT_SECONDS
       )
       end_time = time.time()
       print(f"Extraction took {end_time - start_time:.2f} seconds.")
@@ -142,6 +150,8 @@ def extract_cognitive_graph(conversation_text):
       return result
     
     except Exception as e:
+        if isinstance(e.__cause__, httpx.TimeoutException):
+            raise GeminiExtractionTimeoutError("Gemini extraction timed out.") from e
         raise Exception(f"API call failed: {str(e)}.")
 
 # used in services.py to get embeddings for nodes and compare them
