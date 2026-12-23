@@ -1,15 +1,15 @@
 import streamlit as st
 import os
-from extract import extract_cognitive_graph
+from extract import GeminiExtractionTimeoutError, extract_cognitive_graph
 from graph import build_graph, render_graph
 from services import process_extraction
 import streamlit.components.v1 as components
 
-"""
-RUN CMD: streamlit run app.py
-"""
+# 啟動：streamlit run app.py
 
 DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() == "true"
+
+DEMO_MODE = True  # 強制啟用 DEMO_MODE，方便測試
 
 def save_extraction_result(user_input, result):
     if DEMO_MODE:
@@ -84,8 +84,11 @@ if __name__ == "__main__":
         else:
             # add a spinner to indicate processing
             try:
-                with st.spinner("Extracting cognitive graph..."):
+                with st.spinner("萃取中，通常約 30 到 40 秒…"):
                     result = extract_cognitive_graph(user_input)
+            except GeminiExtractionTimeoutError:
+                st.error("萃取逾時（已等待 90 秒），請稍後再試。")
+                st.stop()
             except Exception as e:
                 st.error(f"Error during extraction: {str(e)}")
                 st.stop()
