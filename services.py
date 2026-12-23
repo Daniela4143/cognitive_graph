@@ -30,9 +30,15 @@ def process_extraction(user_input, result, reaction_type=None, reaction_note=Non
     #         "embedding": embedding
     #     })
 
-    labels = [node["label"] for node in result.get("nodes", [])]
+    nodes = result.get("nodes", [])
+    labels = [node["label"] for node in nodes]
     embeddings = get_embedding_batch(labels) if labels else []
-    for node, embedding in zip(result.get("nodes", []), embeddings):
+    if len(embeddings) != len(nodes):
+        raise ValueError(
+            f"Embedding count mismatch: expected {len(nodes)}, received {len(embeddings)}."
+        )
+
+    for node, embedding in zip(nodes, embeddings):
         embeddings_by_temp_id[node["id"]] = embedding
         nodes_payload.append({
             "temp_id": node["id"],

@@ -118,6 +118,9 @@ client = genai.Client(api_key=api_key)
 class GeminiExtractionTimeoutError(TimeoutError):
     pass
 
+class ExtractionValidationError(ValueError):
+    pass
+
 def log_usage(interaction, label=""):
     """Print token usage info from a Gemini API response, for cost tracking"""
     usage_info = {
@@ -127,6 +130,86 @@ def log_usage(interaction, label=""):
       "total_tokens": interaction.usage.total_tokens
     }
     print(f"[{label}] Usage: {usage_info}")
+
+def _validate_extraction_result(result):
+    if not isinstance(result, dict):
+        raise ExtractionValidationError("Extraction result must be a JSON object.")
+
+    for field in ("nodes", "edges", "gaps"):
+        if field not in result or not isinstance(result[field], list):
+            raise ExtractionValidationError(
+                f"Extraction result field '{field}' must be an array."
+            )
+
+    if not result["nodes"]:
+        raise ExtractionValidationError(
+            "沒有萃取出任何節點，請補充內容後再試。"
+        )
+
+    if "forward_question" not in result or not isinstance(result["forward_question"], str):
+        raise ExtractionValidationError(
+            "Extraction result field 'forward_question' must be a string."
+        )
+
+    node_ids = set()
+    for index, node in enumerate(result["nodes"]):
+        if not isinstance(node, dict):
+            raise ExtractionValidationError(f"nodes[{index}] must be an object.")
+        for field in ("id", "label"):
+            if not isinstance(node.get(field), str) or not node[field].strip():
+                raise ExtractionValidationError(
+                    f"nodes[{index}].{field} must be a non-empty string."
+                )
+        if node["id"] in node_ids:
+            raise ExtractionValidationError(
+                f"nodes[{index}].id duplicates node ID '{node['id']}'."
+            )
+        node_ids.add(node["id"])
+        status = node.get("status")
+        if not isinstance(status, str) or status not in {
+            "active",
+            "pending",
+            "recurring",
+        }:
+            raise ExtractionValidationError(
+                f"nodes[{index}].status must be active, pending, or recurring."
+            )
+
+    for index, edge in enumerate(result["edges"]):
+        if not isinstance(edge, dict):
+            raise ExtractionValidationError(f"edges[{index}] must be an object.")
+        for field in ("from", "to"):
+            node_id = edge.get(field)
+            if not isinstance(node_id, str) or node_id not in node_ids:
+                raise ExtractionValidationError(
+                    f"edges[{index}].{field} must reference an existing node ID."
+                )
+        weight = edge.get("weight")
+        if (
+            not isinstance(weight, (int, float))
+            or isinstance(weight, bool)
+            or not 0 <= weight <= 1
+        ):
+            raise ExtractionValidationError(
+                f"edges[{index}].weight must be a finite number between 0 and 1."
+            )
+        if not isinstance(edge.get("reason"), str) or not edge["reason"].strip():
+            raise ExtractionValidationError(
+                f"edges[{index}].reason must be a non-empty string."
+            )
+
+    for index, gap in enumerate(result["gaps"]):
+        if not isinstance(gap, dict):
+            raise ExtractionValidationError(f"gaps[{index}] must be an object.")
+        node_id = gap.get("node")
+        if not isinstance(node_id, str) or node_id not in node_ids:
+            raise ExtractionValidationError(
+                f"gaps[{index}].node must reference an existing node ID."
+            )
+        if not isinstance(gap.get("unfinished"), str) or not gap["unfinished"].strip():
+            raise ExtractionValidationError(
+                f"gaps[{index}].unfinished must be a non-empty string."
+            )
 
 def extract_cognitive_graph(conversation_text):
     try:
@@ -146,9 +229,18 @@ def extract_cognitive_graph(conversation_text):
       if raw.startswith("```json") and raw.endswith("```"):
           raw = raw[len("```json"): -len("```")].strip()
 
-      result = json.loads(raw)
+      try:
+          result = json.loads(raw)
+      except json.JSONDecodeError as e:
+          raise ExtractionValidationError(
+              f"Gemini extraction returned invalid JSON: {e.msg} "
+              f"(line {e.lineno}, column {e.colno})."
+          ) from e
+      _validate_extraction_result(result)
       return result
     
+    except ExtractionValidationError:
+        raise
     except Exception as e:
         if isinstance(e.__cause__, httpx.TimeoutException):
             raise GeminiExtractionTimeoutError("Gemini extraction timed out.") from e
