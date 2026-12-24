@@ -23,6 +23,7 @@ document.querySelectorAll('input[name="reaction"]').forEach(function (radio) {
 // Button click event listener for the "Extract" button
 document.getElementById("extractBtn").addEventListener("click", async () => {
     const text = document.getElementById("inputText").value;
+    const extractButton = document.getElementById("extractBtn");
     const resultDiv = document.getElementById("result");
 
     // Get the selected reaction type and optional note
@@ -31,22 +32,41 @@ document.getElementById("extractBtn").addEventListener("click", async () => {
     var reactionNote = document.getElementById("otherNote").value.trim() || null;
 
     resultDiv.textContent = "Processing...(This may take a few seconds)";
+    extractButton.disabled = true;  // Disable the button to prevent multiple clicks
 
-    // local server for testing
-    // const response = await fetch("http://127.0.0.1:8000/extract", {
-    // remote server for production
-    const response = await fetch("https://cognitive-graph-api.onrender.com/extract", {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify({ 
-            text: text,
-            reaction_type: reactionType,
-            reaction_note: reactionNote
-        })
-    });
+    try {
+        // local server for testing
+        // const response = await fetch("http://127.0.0.1:8000/extract", {
+        // remote server for production
+        const response = await fetch("https://cognitive-graph-api.onrender.com/extract", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                text: text,
+                reaction_type: reactionType,
+                reaction_note: reactionNote
+            })
+        });
 
-    const data = await response.json();
-    resultDiv.textContent = "Extract finished! Node count: " + data.node_count;
+        if (!response.ok) {
+            resultDiv.textContent = "Request failed. HTTP status: " + response.status;
+            return;
+        }
+
+        let data; // Declare the variable outside the try block to ensure it's accessible in the catch block
+        try {
+            data = await response.json();
+        } catch (jsonError) {
+            resultDiv.textContent = "Server response is not valid JSON.";
+            return;
+        }
+
+        resultDiv.textContent = "Extract finished! Node count: " + data.node_count;
+    } catch (networkError) {
+        resultDiv.textContent = "Unable to connect to the server. Please check your network or try again later.";
+    } finally {
+        extractButton.disabled = false;
+    }
 });
