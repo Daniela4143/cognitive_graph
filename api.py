@@ -1,6 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel  # 自動檢驗型別
-from extract import extract_cognitive_graph
+from extract import GeminiExtractionTimeoutError, extract_cognitive_graph
 from services import process_extraction
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -29,8 +29,15 @@ async def root():
     return {"message": "Hello from cognitive graph API"}
 
 @app.post("/extract")   # post: client 端向 server 端發送資料
-async def extract(request: ExtractRequest): # 使用自定義class, 檢驗傳入的資料型別
-    result = extract_cognitive_graph(request.text)
+def extract(request: ExtractRequest): # 使用自定義class, 檢驗傳入的資料型別
+    try:
+        result = extract_cognitive_graph(request.text)
+    except GeminiExtractionTimeoutError as e:
+        raise HTTPException(
+            status_code=504,
+            detail="Gemini extraction timed out. Please try again.",
+        ) from e
+
     node_id_map = process_extraction(
         request.text, 
         result, 
