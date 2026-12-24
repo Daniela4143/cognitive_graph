@@ -99,12 +99,34 @@ if __name__ == "__main__":
 
             display_graph()
 
-            # add a subheader to display the result in a structured format
-            st.subheader("Extraction Result")
-            st.json(result)
-
-            # display the forward question if it exists
             if result.get("forward_question"):
-                st.subheader(" Question worth exploring")
-                # use st.info to display the forward question in a highlighted box
-                st.info(result.get("forward_question"))
+                st.subheader("Question worth exploring")
+                st.info(result["forward_question"])
+
+            node_labels = {
+                node["id"]: node["label"] for node in result.get("nodes", [])
+            }
+            with st.expander("本次圖譜細節"):
+                st.markdown("**關係**")
+                edges = result.get("edges", [])
+                if edges:
+                    for edge in edges:
+                        from_label = node_labels.get(edge.get("from"), "未知節點")
+                        to_label = node_labels.get(edge.get("to"), "未知節點")
+                        st.write(
+                            f"{from_label} → {to_label}：{edge.get('reason', '')}"
+                        )
+                else:
+                    st.caption("本次沒有萃取出關係。")
+
+                st.markdown("**未完成的想法**")
+                gaps = result.get("gaps", [])
+                if gaps:
+                    for gap in gaps:
+                        node_label = node_labels.get(gap.get("node"), "未知節點")
+                        st.write(f"{node_label}：{gap.get('unfinished', '')}")
+                else:
+                    st.caption("本次沒有未完成的想法。")
+
+            with st.expander("原始萃取 JSON"):
+                st.json(result)
