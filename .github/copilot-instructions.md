@@ -46,10 +46,14 @@
 - Supabase 連線與 Gemini API 金鑰取自環境變數；程式碼中未看到載入後的缺值檢查。（[database.py](../database.py)：模組層級 `create_client()`；[extract.py](../extract.py)：模組層級 `genai.Client()`）
 - `DEMO_MODE` 目前在讀取環境變數後又被寫死為 `True`，因此環境變數設定不會生效；demo 資料只存於 Streamlit session state，程式碼註記指出重新整理或關閉瀏覽器會失去該資料。（[app.py](../app.py)：`DEMO_MODE`、`save_extraction_result()`）
 
-## 待確認
+## 查證紀錄
 
-- CI 流程是否存在：**[待確認]**（repo 中可見 [tests/test_cognitive_graph.py](../tests/test_cognitive_graph.py) 的 `unittest` 測試；目前可見的 `.github` 檔案未包含 CI workflow。）
-- Supabase schema、RPC 函式與應用程式部署環境是否與此 repo 內的定義一致：**[待確認]**（應用程式呼叫由 [database.py](../database.py) 定義；資料庫結構由 [schema.sql](../schema.sql) 定義。）
+- 2026-12-29 人工查證線上資料庫：5 個函式、4 張表的欄位、型別、預設值、主鍵、外鍵與索引均與 `schema.sql` 一致；`service_role` 具備程式所需權限。
+- 4 張表皆啟用 RLS 且沒有任何 policy；`anon` 與 `authenticated` 沒有資料表的讀取、新增、修改、刪除權限。
+- schema.sql 已補上啟用 RLS 與收回 anon、authenticated 資料表權限的指令（尚未用全新資料庫重建驗證）。
+- Render：`main` 分支、自動部署；啟動指令 `uvicorn api:app --host 0.0.0.0 --port $PORT`；`PYTHON_VERSION=3.12.10`。
+- Streamlit Cloud：`main` 分支、`app.py`、Python 3.12。
+- repo 沒有 CI workflow，測試手動執行：`.\venv\Scripts\python.exe -m unittest discover -v`
 
 ## 工作規則
 

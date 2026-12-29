@@ -52,6 +52,12 @@ CREATE TABLE gaps (
 -- key, which bypasses RLS policies entirely — but table-level privileges
 -- still need to be granted explicitly, or every query fails with
 -- "permission denied for table ...".
+ALTER TABLE public.entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.nodes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.edges ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.gaps ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.entries, public.nodes, public.edges, public.gaps FROM anon, authenticated;
+
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.entries, public.nodes, public.edges, public.gaps TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
 
