@@ -101,22 +101,39 @@ class ExtractApiTests(unittest.TestCase):
 class ExtractionValidationTests(unittest.TestCase):
     # 先準備一份「看起來完整」的萃取結果；每個測試再複製一份，故意只破壞一個地方。
     valid_result = {
-        "nodes": [{"id": "N1", "label": "idea", "status": "active"}],
-        "edges": [],
-        "gaps": [],
-        "forward_question": "",
+        "nodes": [
+            {"id": "N1", "label": "idea", "status": "active"},
+            {"id": "N2", "label": "follow-up idea", "status": "pending"},
+        ],
+        "edges": [
+            {"from": "N1", "to": "N2", "weight": 0.8, "reason": "related ideas"}
+        ],
+        "gaps": [{"node": "N2", "unfinished": "an unfinished thought"}],
+        "forward_question": "What would you explore next?",
     }
 
     def run_extraction_with_output(self, output_text):
         # SimpleNamespace 建立一個很小的假物件；它有 output_text 屬性，正好模擬 Gemini 回應。
         interaction = types.SimpleNamespace(output_text=output_text)
-        # patch 暫時把 Gemini create 方法改成「直接回傳假物件」，不會真的呼叫 Gemini。
+        # 假 client 保留 extract 所需的介面；解析與驗證照常執行，但不會發出 Gemini 請求。
+        fake_client = types.SimpleNamespace(
+            interactions=types.SimpleNamespace(
+                create=lambda *args, **kwargs: interaction
+            )
+        )
+        # patch 暫時把 Gemini client 換成假物件，不會真的呼叫 Gemini。
         # patch log_usage 也不做任何事，因為假回應沒有真實的 token 用量；程式中的 JSON
         # 解析與欄位驗證仍會照常執行。
         with patch.object(
-            extract.client.interactions, "create", return_value=interaction
+            extract, "client", fake_client
         ), patch.object(extract, "log_usage"):
             return extract.extract_cognitive_graph("test input")
+
+    def test_complete_result_with_edges_and_gaps_is_accepted(self):
+        # 完整有效結果包含節點、彼此引用的 edge 和 gap，以及後續問題，確認不會被驗證器誤拒。
+        result = self.run_extraction_with_output(json.dumps(self.valid_result))
+
+        self.assertEqual(result, self.valid_result)
 
     def test_empty_nodes_are_rejected(self):
         # 假裝 Gemini 回傳了一份沒有任何節點的 JSON：檢查驗證器會拒絕它，
@@ -158,6 +175,86 @@ class ExtractionValidationTests(unittest.TestCase):
         ):
             self.run_extraction_with_output("{not valid json")
 
+    def test_invalid_fields_and_references_are_rejected(self):
+        # 每個案例都從有效結果複製，只改一項欄位，避免錯誤互相遮蔽。
+        invalid_cases = (
+            (
+                "unsupported node status",
+                lambda result: result["nodes"][0].update(status="unknown"),
+                "status must be active, pending, or recurring",
+            ),
+            (
+                "blank node ID",
+                lambda result: result["nodes"][0].update(id=" "),
+                "nodes\\[0\\]\\.id must be a non-empty string",
+            ),
+            (
+                "blank node label",
+                lambda result: result["nodes"][0].update(label=" "),
+                "nodes\\[0\\]\\.label must be a non-empty string",
+            ),
+            (
+                "unknown edge source",
+                lambda result: result["edges"][0].update(**{"from": "N404"}),
+                "edges\\[0\\]\\.from must reference an existing node ID",
+            ),
+            (
+                "unknown edge target",
+                lambda result: result["edges"][0].update(to="N404"),
+                "edges\\[0\\]\\.to must reference an existing node ID",
+            ),
+            (
+                "boolean edge weight",
+                lambda result: result["edges"][0].update(weight=True),
+                "weight must be a finite number between 0 and 1",
+            ),
+            (
+                "edge weight below range",
+                lambda result: result["edges"][0].update(weight=-0.01),
+                "weight must be a finite number between 0 and 1",
+            ),
+            (
+                "edge weight above range",
+                lambda result: result["edges"][0].update(weight=1.01),
+                "weight must be a finite number between 0 and 1",
+            ),
+            (
+                "non-finite edge weight",
+                lambda result: result["edges"][0].update(weight=float("nan")),
+                "weight must be a finite number between 0 and 1",
+            ),
+            (
+                "blank edge reason",
+                lambda result: result["edges"][0].update(reason=" "),
+                "reason must be a non-empty string",
+            ),
+            (
+                "unknown gap node",
+                lambda result: result["gaps"][0].update(node="N404"),
+                "gaps\\[0\\]\\.node must reference an existing node ID",
+            ),
+            (
+                "blank unfinished text",
+                lambda result: result["gaps"][0].update(unfinished=" "),
+                "unfinished must be a non-empty string",
+            ),
+            (
+                "non-string forward question",
+                lambda result: result.update(forward_question=None),
+                "forward_question' must be a string",
+            ),
+        )
+
+        for case_name, mutate, message in invalid_cases:
+            with self.subTest(case=case_name):
+                result = json.loads(json.dumps(self.valid_result))
+                mutate(result)
+                # 子測試名稱指出哪種格式或引用錯誤應被拒絕。
+                with self.assertRaisesRegex(
+                    extract.ExtractionValidationError, message
+                ):
+                    self.run_extraction_with_output(json.dumps(result))
+
 
 class EmbeddingCountTests(unittest.TestCase):
     def test_embedding_count_mismatch_does_not_write_to_database(self):
@@ -181,6 +278,89 @@ class EmbeddingCountTests(unittest.TestCase):
 
         # assert_not_called 是保險檢查：數量不一致時，資料庫交易函式必須完全沒有被呼叫。
         save_transaction.assert_not_called()
+
+
+class SemanticMatchingTests(unittest.TestCase):
+    # 這組測試只檢查服務層的配對控制流程，不評定兩個概念在語意上是否真的相似。
+    result = {
+        "nodes": [{"id": "N1", "label": "new idea", "status": "active"}],
+        "edges": [],
+        "gaps": [],
+        "forward_question": "next question",
+    }
+
+    def run_process_with_candidates(self, candidates, comparison=None):
+        # embedding、資料庫交易、候選查詢、LLM 比較和寫邊都以 mock 取代，僅觀察服務層呼叫。
+        with patch.object(
+            services, "get_embedding_batch", return_value=["embedding-N1"]
+        ), patch.object(
+            services,
+            "save_extraction_transaction",
+            return_value={"node_id_map": {"N1": 100}},
+        ), patch.object(
+            services, "match_similar_nodes", return_value=candidates
+        ) as match_nodes, patch.object(
+            services,
+            "compare_cognitive_nodes",
+            return_value=comparison or {"similar": False},
+        ) as compare_nodes, patch.object(
+            services, "save_semantic_edge"
+        ) as save_edge:
+            node_id_map = services.process_extraction("test input", self.result)
+
+        return node_id_map, match_nodes, compare_nodes, save_edge
+
+    def test_candidate_at_threshold_is_compared_and_true_result_saves_edge(self):
+        # 0.8 是包含在門檻內；similar=true 時要以比較結果寫入新節點到既有候選的邊。
+        comparison = {
+            "similar": True,
+            "similarity": 0.87,
+            "reason": "same underlying pattern",
+        }
+        node_id_map, match_nodes, compare_nodes, save_edge = (
+            self.run_process_with_candidates(
+                [{"id": 200, "label": "existing idea", "similarity": 0.8}],
+                comparison,
+            )
+        )
+
+        self.assertEqual(node_id_map, {"N1": 100})
+        match_nodes.assert_called_once_with("embedding-N1", match_count=2)
+        compare_nodes.assert_called_once_with("new idea", "existing idea")
+        save_edge.assert_called_once_with(
+            source_id=100,
+            target_id=200,
+            similarity=0.87,
+            reason="same underlying pattern",
+        )
+
+    def test_candidate_below_threshold_is_not_compared(self):
+        # 低於 0.8 的候選應在呼叫語意比較前被略過。
+        _, _, compare_nodes, save_edge = self.run_process_with_candidates(
+            [{"id": 200, "label": "existing idea", "similarity": 0.799}]
+        )
+
+        compare_nodes.assert_not_called()
+        save_edge.assert_not_called()
+
+    def test_node_created_in_same_transaction_is_not_compared(self):
+        # 本次交易剛建立的節點不應再被當成既有節點配對。
+        _, _, compare_nodes, save_edge = self.run_process_with_candidates(
+            [{"id": 100, "label": "new idea", "similarity": 1.0}]
+        )
+
+        compare_nodes.assert_not_called()
+        save_edge.assert_not_called()
+
+    def test_false_comparison_does_not_save_semantic_edge(self):
+        # 即使候選通過向量門檻，LLM 比較結果為 false 時也不應寫 semantic edge。
+        _, _, compare_nodes, save_edge = self.run_process_with_candidates(
+            [{"id": 200, "label": "different idea", "similarity": 0.8}],
+            {"similar": False, "similarity": 0.85, "reason": "not the same"},
+        )
+
+        compare_nodes.assert_called_once_with("new idea", "different idea")
+        save_edge.assert_not_called()
 
 
 if __name__ == "__main__":
