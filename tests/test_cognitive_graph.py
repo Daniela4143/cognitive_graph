@@ -184,5 +184,9 @@ class EmbeddingCountTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    # 若直接執行這個檔案就跑測試；若只把它匯入其他程式，不會自動跑測試。
+    # 在專案根目錄執行以下指令，可自動尋找並執行測試：
+    # .\venv\Scripts\python.exe -m unittest discover -v
+    # 也可以直接執行本檔，只會執行此檔案中的測試：
+    # .\venv\Scripts\python.exe .\tests\test_cognitive_graph.py
+    # 若只把本檔匯入其他程式，則不會自動執行測試。
     unittest.main()
