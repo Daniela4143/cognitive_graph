@@ -13,7 +13,7 @@
 - `database.py`：封裝 Supabase 的資料表操作與 RPC 呼叫，包括儲存條目、讀取圖資料、執行萃取交易和相似節點搜尋。（[database.py](../database.py)：`save_entry()`、`save_extraction_transaction()`、`match_similar_nodes()`、`get_all_nodes()`、`get_all_edges()`）
 - `schema.sql`：定義 `entries`、`nodes`、`edges`、`gaps` 資料表，以及 `match_nodes`、`save_extraction_result` 等 PostgreSQL 函式。（[schema.sql](../schema.sql)：`CREATE TABLE` 區塊、`match_nodes`、`save_extraction_result`）
 - `api.py`：FastAPI 根路由與 `/extract` POST 路由；請求欄位由 `ExtractRequest` 定義，Gemini 萃取逾時時 `/extract` 回傳 HTTP 504。（[api.py](../api.py)：`ExtractRequest`、`root()`、`extract()`）
-- `app.py`：Streamlit 輸入介面、抽取流程與圖形呈現；Gemini 萃取逾時會顯示錯誤，成功後可展開本次圖譜細節查看關係與未完成的想法。程式先讀取 `DEMO_MODE` 環境變數，隨後又將它寫死為 `True`，因此環境變數設定不會生效；節點和邊暫存在 Streamlit session state。（[app.py](../app.py)：`DEMO_MODE`、`save_extraction_result()`、`display_graph()`）
+- `app.py`：Streamlit 輸入介面、抽取流程與圖形呈現；Gemini 萃取逾時會顯示錯誤，成功後可展開本次圖譜細節查看關係與未完成的想法。`DEMO_MODE` 由環境變數決定，未設定時預設為 `false`；啟用 demo 時，節點和邊暫存在 Streamlit session state。（[app.py](../app.py)：`DEMO_MODE`、`save_extraction_result()`、`display_graph()`）
 - `graph.py`：將節點和邊轉成 NetworkX 有向圖，設定外觀並輸出 PyVis HTML。（[graph.py](../graph.py)：`get_node_style()`、`get_edge_style()`、`build_graph()`、`render_graph()`）
 - `graph_focus.js`：圖形節點點擊時聚焦節點及其連接節點；點擊空白處則重設顯示。（[graph_focus.js](../graph_focus.js)：`network.on("click", ...)`）
 - `extension/content.js`：記錄頁面上最近一次選取的文字，並回應 popup 的文字請求。（[extension/content.js](../extension/content.js)：`mouseup` listener、`chrome.runtime.onMessage` listener）
@@ -44,7 +44,7 @@
 - API 路由回傳 `status`、節點數與 `forward_question`，但未回傳服務層產生的節點 ID mapping。（[api.py](../api.py)：`extract()`）
 - API CORS 設定允許所有來源、方法與標頭；目前程式碼中未看到路由的認證檢查。（[api.py](../api.py)：`app.add_middleware()`、`root()`、`extract()`）
 - Supabase 連線與 Gemini API 金鑰取自環境變數；程式碼中未看到載入後的缺值檢查。（[database.py](../database.py)：模組層級 `create_client()`；[extract.py](../extract.py)：模組層級 `genai.Client()`）
-- `DEMO_MODE` 目前在讀取環境變數後又被寫死為 `True`，因此環境變數設定不會生效；demo 資料只存於 Streamlit session state，程式碼註記指出重新整理或關閉瀏覽器會失去該資料。（[app.py](../app.py)：`DEMO_MODE`、`save_extraction_result()`）
+- `DEMO_MODE` 由環境變數決定，未設定時預設為 `false`；demo 資料只存於 Streamlit session state，重新整理或關閉瀏覽器會失去該資料。（[app.py](../app.py)：`DEMO_MODE`、`save_extraction_result()`）
 
 ## 查證紀錄
 

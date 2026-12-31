@@ -9,7 +9,7 @@ import streamlit.components.v1 as components
 
 DEMO_MODE = os.getenv("DEMO_MODE", "false").lower() == "true"
 
-DEMO_MODE = True  # 強制啟用 DEMO_MODE，方便測試
+# DEMO_MODE = True  # 強制啟用 DEMO_MODE，方便測試
 
 def save_extraction_result(user_input, result):
     if DEMO_MODE:
