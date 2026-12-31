@@ -1,5 +1,5 @@
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel  # 自動檢驗型別
+from pydantic import BaseModel, field_validator  # 自動檢驗型別
 from extract import GeminiExtractionTimeoutError, extract_cognitive_graph
 from services import process_extraction
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +14,13 @@ class ExtractRequest(BaseModel):
     text: str   
     reaction_type: str | None = None
     reaction_note: str | None = None
+
+    @field_validator("text")
+    @classmethod
+    def text_must_not_be_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must not be empty or whitespace")
+        return value
 
 app = FastAPI() 
 

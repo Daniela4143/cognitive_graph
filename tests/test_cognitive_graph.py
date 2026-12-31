@@ -42,6 +42,19 @@ class ExtractApiTests(unittest.TestCase):
         # TestClient 會把請求直接送進本地 FastAPI app，方便測試回傳狀態碼和 JSON。
         self.client = TestClient(api.app)
 
+    def test_extract_rejects_empty_or_whitespace_text_without_processing(self):
+        with patch.object(api, "extract_cognitive_graph") as extract_graph, patch.object(
+            api, "process_extraction"
+        ) as process:
+            for text in ("", " \t\n"):
+                with self.subTest(text=repr(text)):
+                    response = self.client.post("/extract", json={"text": text})
+
+                    self.assertEqual(response.status_code, 422)  # 422 表示請求資料驗證失敗。
+
+        extract_graph.assert_not_called()
+        process.assert_not_called()
+
     def test_extract_timeout_returns_504_without_processing(self):
         # 假裝 Gemini 萃取逾時：測試不等待真實 API，而是讓萃取函式立刻拋出逾時例外。
         # mock 是「假版本」；patch 是暫時替換函式的方法。第二個 mock 會記住後續處理是否被呼叫。
