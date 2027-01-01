@@ -125,7 +125,11 @@ class ExtractApiTests(unittest.TestCase):
         # return_value 讓 mock 回傳假萃取結果；第二個 mock 會記住處理函式收到哪些參數。
         with patch.object(
             api, "extract_cognitive_graph", return_value=result
-        ), patch.object(api, "process_extraction", return_value={"N1": 1}) as process:
+        ), patch.object(
+            api,
+            "process_extraction",
+            return_value={"node_id_map": {"N1": 1}, "matching_status": "complete"},
+        ) as process:
             response = self.client.post(
                 "/extract",
                 json={
@@ -151,6 +155,111 @@ class ExtractApiTests(unittest.TestCase):
             reaction_type="curious",
             reaction_note="note",
         )
+
+    def test_extract_saved_matching_incomplete_returns_200(self):
+        result = {
+            "nodes": [{"id": "N1", "label": "idea", "status": "active"}],
+            "forward_question": "next question",
+        }
+        with patch.object(
+            api, "extract_cognitive_graph", return_value=result
+        ), patch.object(
+            api,
+            "process_extraction",
+            return_value={
+                "node_id_map": {"N1": 1},
+                "matching_status": "incomplete",
+            },
+        ):
+            response = self.client.post("/extract", json={"text": "test"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "status": "saved_matching_incomplete",
+                "node_count": 1,
+                "forward_question": "next question",
+            },
+        )
+
+    def test_extract_pretransaction_failure_returns_fixed_503(self):
+        result = {
+            "nodes": [{"id": "N1", "label": "idea", "status": "active"}],
+            "forward_question": "next question",
+        }
+        with patch.object(
+            api, "extract_cognitive_graph", return_value=result
+        ), patch.object(
+            api,
+            "process_extraction",
+            side_effect=services.ExtractionProcessingError("private processing detail"),
+        ), self.assertLogs("api", level="ERROR"):
+            response = self.client.post("/extract", json={"text": "test"})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(),
+            {
+                "detail": "Extraction processing failed. Please try again.",
+            },
+        )
+        self.assertNotIn("private processing detail", response.text)
+
+    def test_extract_transaction_status_unknown_returns_fixed_503(self):
+        result = {
+            "nodes": [{"id": "N1", "label": "idea", "status": "active"}],
+            "forward_question": "next question",
+        }
+        with patch.object(
+            api, "extract_cognitive_graph", return_value=result
+        ), patch.object(
+            api,
+            "process_extraction",
+            side_effect=services.TransactionStatusUnknownError("private transaction detail"),
+        ), self.assertLogs("api", level="ERROR"):
+            response = self.client.post("/extract", json={"text": "test"})
+
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(
+            response.json(),
+            {
+                "detail": (
+                    "Data status could not be confirmed. "
+                    "Check whether it was saved before retrying."
+                ),
+            },
+        )
+        self.assertNotIn("private transaction detail", response.text)
+
+    def test_extract_invalid_transaction_mapping_returns_saved_incomplete(self):
+        result = {
+            "nodes": [{"id": "N1", "label": "idea", "status": "active"}],
+            "edges": [],
+            "gaps": [],
+            "forward_question": "next question",
+        }
+        with patch.object(
+            api, "extract_cognitive_graph", return_value=result
+        ), patch.object(
+            services, "get_embedding_batch", return_value=["embedding-N1"]
+        ), patch.object(
+            services, "save_extraction_transaction", return_value={}
+        ), patch.object(
+            services, "match_similar_nodes"
+        ) as match_nodes, self.assertLogs("services", level="ERROR"):
+            response = self.client.post("/extract", json={"text": "test"})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "status": "saved_matching_incomplete",
+                "node_count": 1,
+                "forward_question": "next question",
+            },
+        )
+        match_nodes.assert_not_called()
 
 
 class ExtractionValidationTests(unittest.TestCase):
@@ -327,7 +436,7 @@ class EmbeddingCountTests(unittest.TestCase):
             services, "save_extraction_transaction"
         ) as save_transaction:
             with self.assertRaisesRegex(
-                ValueError, "expected 1, received 0"
+                services.ExtractionProcessingError, "expected 1, received 0"
             ):
                 services.process_extraction("test input", result)
 
@@ -361,9 +470,9 @@ class SemanticMatchingTests(unittest.TestCase):
         ) as compare_nodes, patch.object(
             services, "save_semantic_edge"
         ) as save_edge:
-            node_id_map = services.process_extraction("test input", self.result)
+            processing_result = services.process_extraction("test input", self.result)
 
-        return node_id_map, match_nodes, compare_nodes, save_edge
+        return processing_result, match_nodes, compare_nodes, save_edge
 
     def test_candidate_at_threshold_is_compared_and_true_result_saves_edge(self):
         # 0.8 是包含在門檻內；similar=true 時要以比較結果寫入新節點到既有候選的邊。
@@ -372,14 +481,20 @@ class SemanticMatchingTests(unittest.TestCase):
             "similarity": 0.87,
             "reason": "same underlying pattern",
         }
-        node_id_map, match_nodes, compare_nodes, save_edge = (
+        processing_result, match_nodes, compare_nodes, save_edge = (
             self.run_process_with_candidates(
                 [{"id": 200, "label": "existing idea", "similarity": 0.8}],
                 comparison,
             )
         )
 
-        self.assertEqual(node_id_map, {"N1": 100})
+        self.assertEqual(
+            processing_result,
+            {
+                "node_id_map": {"N1": 100},
+                "matching_status": "complete",
+            },
+        )
         match_nodes.assert_called_once_with("embedding-N1", match_count=2)
         compare_nodes.assert_called_once_with("new idea", "existing idea")
         save_edge.assert_called_once_with(
@@ -416,6 +531,50 @@ class SemanticMatchingTests(unittest.TestCase):
 
         compare_nodes.assert_called_once_with("new idea", "different idea")
         save_edge.assert_not_called()
+
+    def test_matching_failure_after_transaction_returns_incomplete_status(self):
+        with patch.object(
+            services, "get_embedding_batch", return_value=["embedding-N1"]
+        ), patch.object(
+            services,
+            "save_extraction_transaction",
+            return_value={"node_id_map": {"N1": 100}},
+        ), patch.object(
+            services,
+            "match_similar_nodes",
+            side_effect=RuntimeError("private matching detail"),
+        ), self.assertLogs("services", level="ERROR"):
+            processing_result = services.process_extraction("test input", self.result)
+
+        self.assertEqual(
+            processing_result,
+            {
+                "node_id_map": {"N1": 100},
+                "matching_status": "incomplete",
+            },
+        )
+
+    def test_invalid_candidate_after_transaction_returns_incomplete_status(self):
+        with patch.object(
+            services, "get_embedding_batch", return_value=["embedding-N1"]
+        ), patch.object(
+            services,
+            "save_extraction_transaction",
+            return_value={"node_id_map": {"N1": 100}},
+        ), patch.object(
+            services,
+            "match_similar_nodes",
+            return_value=[{"id": 200}],
+        ), self.assertLogs("services", level="ERROR"):
+            processing_result = services.process_extraction("test input", self.result)
+
+        self.assertEqual(
+            processing_result,
+            {
+                "node_id_map": {"N1": 100},
+                "matching_status": "incomplete",
+            },
+        )
 
 
 if __name__ == "__main__":

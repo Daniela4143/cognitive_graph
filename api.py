@@ -8,6 +8,7 @@ from extract import (
     extract_cognitive_graph,
 )
 from services import process_extraction
+from services import ExtractionProcessingError, TransactionStatusUnknownError
 from fastapi.middleware.cors import CORSMiddleware
 
 logger = logging.getLogger(__name__)
@@ -66,15 +67,44 @@ def extract(request: ExtractRequest): # 使用自定義class, 檢驗傳入的資
             detail="Gemini extraction failed. Please try again.",
         ) from e
 
-    node_id_map = process_extraction(
-        request.text, 
-        result, 
-        reaction_type=request.reaction_type,
-        reaction_note=request.reaction_note
+    try:
+        processing_result = process_extraction(
+            request.text,
+            result,
+            reaction_type=request.reaction_type,
+            reaction_note=request.reaction_note
+        )
+    except ExtractionProcessingError as e:
+        logger.exception("Extraction processing failed before the database transaction.")
+        raise HTTPException(
+            status_code=503,
+            detail="Extraction processing failed. Please try again.",
+        ) from e
+    except TransactionStatusUnknownError as e:
+        logger.exception("Database transaction status could not be confirmed.")
+        raise HTTPException(
+            status_code=503,
+            detail="Data status could not be confirmed. Check whether it was saved before retrying.",
+        ) from e
+    except Exception as e:
+        logger.exception("Unexpected extraction processing failure.")
+        raise HTTPException(
+            status_code=503,
+            detail="Extraction processing failed. Please try again.",
+        ) from e
+
+    matching_status = (
+        processing_result.get("matching_status")
+        if isinstance(processing_result, dict)
+        else None
     )
 
     return {
-        "status": "success",
+        "status": (
+            "saved_matching_incomplete"
+            if matching_status != "complete"
+            else "success"
+        ),
         "node_count": len(result.get("nodes", [])),
         "forward_question": result.get("forward_question")
     }
