@@ -61,8 +61,10 @@ class ExtractApiTests(unittest.TestCase):
         with patch.object(
             api,
             "extract_cognitive_graph",
-            side_effect=extract.GeminiExtractionTimeoutError("simulated timeout"),
-        ), patch.object(api, "process_extraction") as process:
+            side_effect=extract.GeminiExtractionTimeoutError("private timeout detail"),
+        ), patch.object(api, "process_extraction") as process, self.assertLogs(
+            "api", level="ERROR"
+        ) as captured_logs:
             response = self.client.post("/extract", json={"text": "test"})
 
         # assert 是「如果實際結果不是我期望的，就讓測試失敗」。
@@ -72,6 +74,46 @@ class ExtractApiTests(unittest.TestCase):
             response.json(),
             {"detail": "Gemini extraction timed out. Please try again."},
         )
+        self.assertNotIn("private timeout detail", response.text)
+        self.assertIn("private timeout detail", "\n".join(captured_logs.output))
+        process.assert_not_called()
+
+    def test_extract_invalid_result_returns_422_without_processing(self):
+        with patch.object(
+            api,
+            "extract_cognitive_graph",
+            side_effect=extract.ExtractionValidationError("private validation detail"),
+        ), patch.object(api, "process_extraction") as process, self.assertLogs(
+            "api", level="ERROR"
+        ) as captured_logs:
+            response = self.client.post("/extract", json={"text": "test"})
+
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Gemini returned an invalid extraction result."},
+        )
+        self.assertNotIn("private validation detail", response.text)
+        self.assertIn("private validation detail", "\n".join(captured_logs.output))
+        process.assert_not_called()
+
+    def test_extract_gemini_failure_returns_502_without_processing(self):
+        with patch.object(
+            api,
+            "extract_cognitive_graph",
+            side_effect=RuntimeError("private upstream detail"),
+        ), patch.object(api, "process_extraction") as process, self.assertLogs(
+            "api", level="ERROR"
+        ) as captured_logs:
+            response = self.client.post("/extract", json={"text": "test"})
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(
+            response.json(),
+            {"detail": "Gemini extraction failed. Please try again."},
+        )
+        self.assertNotIn("private upstream detail", response.text)
+        self.assertIn("private upstream detail", "\n".join(captured_logs.output))
         process.assert_not_called()
 
     def test_extract_success_returns_result_and_processes_it(self):

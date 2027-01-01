@@ -1,8 +1,16 @@
+import logging
+
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, field_validator  # 自動檢驗型別
-from extract import GeminiExtractionTimeoutError, extract_cognitive_graph
+from extract import (
+    ExtractionValidationError,
+    GeminiExtractionTimeoutError,
+    extract_cognitive_graph,
+)
 from services import process_extraction
 from fastapi.middleware.cors import CORSMiddleware
+
+logger = logging.getLogger(__name__)
 
 """
 RUN CMD: uvicorn api:app --reload
@@ -40,9 +48,22 @@ def extract(request: ExtractRequest): # 使用自定義class, 檢驗傳入的資
     try:
         result = extract_cognitive_graph(request.text)
     except GeminiExtractionTimeoutError as e:
+        logger.exception("Gemini extraction timed out.")
         raise HTTPException(
             status_code=504,
             detail="Gemini extraction timed out. Please try again.",
+        ) from e
+    except ExtractionValidationError as e:
+        logger.exception("Gemini returned an invalid extraction result.")
+        raise HTTPException(
+            status_code=422,
+            detail="Gemini returned an invalid extraction result.",
+        ) from e
+    except Exception as e:
+        logger.exception("Gemini extraction failed.")
+        raise HTTPException(
+            status_code=502,
+            detail="Gemini extraction failed. Please try again.",
         ) from e
 
     node_id_map = process_extraction(
