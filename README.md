@@ -144,6 +144,8 @@ Invoke-RestMethod -Uri "http://127.0.0.1:8000/extract" -Method Post -ContentType
 
 Work in progress — personal project and portfolio piece.
 
-Core pipeline (extraction → embedding → atomic transaction save → semantic matching → graph rendering) is built and has been tested across varied inputs (long-form transcripts, forum posts, multilingual text). The FastAPI backend is deployed (Render) and the browser extension calls it live end-to-end.
+Core pipeline (extraction → embedding → atomic transaction save → semantic matching → graph rendering) 已建置完成，並已使用多種輸入進行測試（長篇逐字稿、論壇貼文、多語言文字）。FastAPI backend 已部署於 Render，且 Chrome/Edge extension 已完成 live end-to-end 測試。於 2027-01-01 已成功在 Render 上呼叫 `/extract`。
 
-Known limitation: the extension's popup UI doesn't persist state — closing or unfocusing it while extraction is in progress loses the on-screen result, though the extraction itself still completes and saves to the database. Not yet fixed; tracked as a future improvement.
+Automated unit tests：使用專案 venv 執行 `python -m unittest discover -v`，22 個測試通過；0 個測試失敗。
+
+Known limitation：extension 的 popup UI 不會持久保存狀態。當 extraction 正在進行時關閉或取消聚焦 popup，畫面上的結果會遺失，不過 extraction 本身仍會完成並寫入資料庫。此問題尚未修正，列為未來改善項目。
